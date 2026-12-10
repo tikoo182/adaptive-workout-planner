@@ -11,3 +11,6 @@ venv/
 
 # macOS Finder metadata
 .DS_Store
+# Xcode user-specific settings and local device diagnostics
+**/xcuserdata/
+ios/ios logs/

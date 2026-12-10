@@ -1,7 +1,7 @@
 """add completed workout start time
 
 Revision ID: 583a8d29b6c1
-Revises: a7794a44df66
+Revises: 2c01e644aa10
 Create Date: 2026-11-16
 
 """
@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = "583a8d29b6c1"
-down_revision: Union[str, Sequence[str], None] = "8f59a2d7c1e4"
+down_revision: Union[str, Sequence[str], None] = "2c01e644aa10"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -48,6 +48,9 @@ def schedule_next_workout(
         or variant == WorkoutVariant.PUSH_DIPS
     )
     other_workout_starts = [workout.starts_at for workout in other_workouts]
+    other_workout_starts.extend(
+        workout.completed_at for workout in (completed_workouts or [])
+    )
 
     available_start = find_next_available_start_in_plan(
         first_candidate_start,
@@ -157,12 +160,14 @@ def get_next_workout_with_muscle_preference(
     variant_muscles_by_workout: dict[str, dict[str, list[str]]] | None = None,
     push_uses_rings: bool = False,
     rotation_cursors: dict[str, WorkoutType | str] | None = None,
+    global_rotation: tuple[WorkoutType | str, ...] | None = None,
 ) -> WorkoutType | str:
     category_by_workout = category_by_workout or {}
     planned_workouts = planned_workouts or []
     variants_by_workout = variants_by_workout or {}
     variant_muscles_by_workout = variant_muscles_by_workout or {}
     rotation_cursors = rotation_cursors or {}
+    global_rotation = global_rotation or rotation
 
     category_rotations: dict[str, tuple[WorkoutType | str, ...]] = {}
     for workout_type in rotation:
@@ -207,6 +212,22 @@ def get_next_workout_with_muscle_preference(
     category_cursor = rotation_cursors.get(selected_category)
     if category_cursor is None and current_workout_type in category_rotation:
         category_cursor = current_workout_type
+    elif (
+        category_cursor is None
+        and current_workout_type in global_rotation
+        and current_workout_type not in category_rotation
+    ):
+        # Preserve the overall rotation when alternating into another category.
+        current_index = global_rotation.index(current_workout_type)
+        next_in_category = next(
+            global_rotation[(current_index + offset) % len(global_rotation)]
+            for offset in range(1, len(global_rotation) + 1)
+            if global_rotation[(current_index + offset) % len(global_rotation)]
+            in category_rotation
+        )
+        category_cursor = category_rotation[
+            (category_rotation.index(next_in_category) - 1) % len(category_rotation)
+        ]
     next_type = get_next_workout_type(category_cursor, category_rotation)
 
     if recovery_days <= 0:
@@ -246,6 +267,39 @@ def get_next_workout_with_muscle_preference(
         )
 
     return min(ordered_candidates, key=score)
+
+
+def _alternation_category(workout_type: WorkoutType | str, category_by_workout: dict[str, str]) -> str:
+    """Collapse configured workout categories to the cardio/strength alternation."""
+    return (
+        "cardio"
+        if _category_for_workout(workout_type, category_by_workout) == "cardio"
+        else "strength"
+    )
+
+
+def _last_training_category(
+    candidate_start: datetime,
+    completed_workouts: list[CompletedWorkout],
+    planned_workouts: list[PlannedWorkout],
+    category_by_workout: dict[str, str],
+) -> str | None:
+    """Return the category of the most recent completed or planned session."""
+    sessions: list[tuple[datetime, WorkoutType | str]] = []
+    sessions.extend(
+        (workout.completed_at, workout.workout_type)
+        for workout in completed_workouts
+        if workout.completed_at <= candidate_start
+    )
+    sessions.extend(
+        (workout.starts_at, workout.workout_type)
+        for workout in planned_workouts
+        if workout.starts_at <= candidate_start
+    )
+    if not sessions:
+        return None
+    _, workout_type = max(sessions, key=lambda session: session[0])
+    return _alternation_category(workout_type, category_by_workout)
 
 
 
@@ -398,6 +452,10 @@ def can_schedule_workout(
         is_allowed_start_time(
             workout_start.time(), workout_type, uses_rings, rules,
             is_hiit, is_strength
+        )
+        and not any(
+            existing_start.date() == workout_start.date()
+            for existing_start in other_workout_starts
         )
         and fits_around_calendar_events(workout_start, calendar_events, rules)
         and fits_consecutive_workout_day_limit(workout_start, other_workout_starts, rules)
@@ -655,9 +713,43 @@ def build_rolling_plan_with_state(
             ) + timedelta(days=1)
             continue
 
+        last_category = _last_training_category(
+            candidate_start,
+            completed_workouts,
+            workouts_to_check,
+            category_by_workout,
+        )
+        if last_category is None and rotation_cursor is not None:
+            last_category = _alternation_category(
+                rotation_cursor,
+                category_by_workout,
+            )
+        eligible_rotation = workout_rotation
+        if last_category is not None:
+            alternate_category = (
+                "strength" if last_category == "cardio" else "cardio"
+            )
+            alternate_rotation = tuple(
+                item
+                for item in workout_rotation
+                if _alternation_category(item, category_by_workout)
+                == alternate_category
+            )
+            if alternate_rotation:
+                eligible_rotation = alternate_rotation
+            else:
+                # If no opposite-category workout is configured, keep this day open.
+                candidate_start = candidate_start.replace(
+                    hour=rules.earliest_workout_start.hour,
+                    minute=rules.earliest_workout_start.minute,
+                    second=0,
+                    microsecond=0,
+                ) + timedelta(days=1)
+                continue
+
         rotation_type = get_next_workout_with_muscle_preference(
             rotation_cursor,
-            workout_rotation,
+            eligible_rotation,
             completed_workouts,
             muscles_by_workout,
             muscle_recovery_days,
@@ -668,6 +760,7 @@ def build_rolling_plan_with_state(
             variant_muscles_by_workout,
             push_uses_rings,
             rotation_cursors,
+            workout_rotation,
         )
         is_replacement_run = (
             rotation_type == WorkoutType.HIIT_LEGS
@@ -692,10 +785,15 @@ def build_rolling_plan_with_state(
         workout_uses_rings = variant_uses_rings_by_workout.get(
             scheduled_type_id, {}
         ).get(variant_id, default_uses_rings)
+        if scheduled_type == WorkoutType.PUSH and push_uses_rings:
+            workout_uses_rings = True
 
         other_workout_starts = [
             workout.starts_at for workout in workouts_to_check
         ]
+        other_workout_starts.extend(
+            workout.completed_at for workout in completed_workouts
+        )
         available_start = find_next_available_start_in_plan(
             candidate_start,
             scheduled_type,
@@ -811,6 +909,8 @@ def build_rolling_plan_with_state(
                     fallback_scheduled_type == WorkoutType.PULL,
                 ),
             )
+            if fallback_scheduled_type == WorkoutType.PUSH and push_uses_rings:
+                fallback_uses_rings = True
             if (
                 rules.prefer_sunday_runs
                 and fallback_scheduled_type == WorkoutType.RUN

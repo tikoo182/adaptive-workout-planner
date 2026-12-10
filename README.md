@@ -11,11 +11,12 @@ A local web app that builds a flexible workout plan around your schedule.
 - Syncs planned and completed workouts with a selected Google Calendar.
 - Runs as a full stack app with Angular, FastAPI, PostgreSQL, and Docker Compose.
 
-This repository currently contains the browser beta. Mobile and wearable integrations are outside this beta.
+The Angular browser app is the primary beta. The repository also includes an experimental SwiftUI iPhone client that uses the same backend. The Apple Watch and HealthKit flow still needs end-to-end validation on a real device.
 
 ## Requirements
 
 - Docker Desktop
+- Xcode (to build and run the optional iPhone app)
 - A Google Cloud project with the Google Calendar API enabled
 - Google OAuth credentials for a Web application
 
@@ -47,8 +48,9 @@ The API applies database migrations on startup. Connect Google Calendar in the p
 
 - `backend/` — FastAPI API, scheduling logic, database models, and migrations
 - `frontend/` — Angular browser app
+- `ios/AdaptiveWorkoutPlanner/` — SwiftUI iPhone app and HealthKit integration
 - `compose.yaml` — PostgreSQL, API, and frontend containers
 
 ## Current scope
 
-This is a personal beta focused on the browser workflow and local Docker setup. Google OAuth must be configured for the account used to run it.
+This is a personal beta focused on the browser workflow and local Docker setup. Google OAuth must be configured for the account used to run it. For a physical iPhone, update the API address in `ios/AdaptiveWorkoutPlanner/AdaptiveWorkoutPlanner/ContentView.swift` to the Mac’s current LAN IP. The simulator cannot validate Apple Watch syncing.
